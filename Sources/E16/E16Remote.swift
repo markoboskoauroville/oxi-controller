@@ -108,7 +108,11 @@ final class E16Port {
         return nil
     }
 
+    /// v40: while LightShow Light Playground plays on the E16 this app stands aside: nothing it sends goes out.
+    var paused = false
+
     func send(_ bytes: [UInt8]) {
+        if paused { return }
         // SysEx through MIDISendSysex would be asynchronous; a packet list of up to 64 KB is plenty here
         var buffer = [UInt8](repeating: 0, count: bytes.count + 1024)
         buffer.withUnsafeMutableBytes { raw in
@@ -134,7 +138,7 @@ final class E16Port {
         return false
     }
 
-    func exitRemote() { send(E16Message.exit) }
+    func exitRemote() { paused = false; send(E16Message.exit) }
 
     func show(_ look: Look) {
         send(E16Message.labels(title: look.title, labels: look.labels))

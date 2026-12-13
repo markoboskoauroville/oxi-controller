@@ -4,7 +4,7 @@
 import SwiftUI
 import ApplicationServices
 
-let VERSION = 39
+let VERSION = 40
 let APP_NAME = "E16 Ableton Remote (Mantra)"
 
 @main

@@ -261,7 +261,7 @@ final class Engine: ObservableObject {
         if let d = try? Data(contentsOf: Engine.layoutFile), let l = try? JSONDecoder().decode(Layout.self, from: d) { useLayout(l) }
         else if let last = UserDefaults.standard.string(forKey: "lastSetup"), let s = load(last) { apply(s); pageNames[0] = s.name.uppercased() }
         // the rings at most 30 times a second, whatever the knobs do
-        Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.flushRings() }
+        Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.checkYield(); self?.flushRings() }
         // v13 (Marko, 26.10.2026: "the device itself is on the camera, so you can use the camera to test"): a test door
         // on 127.0.0.1:11012 (UDP): "turn N STEP", "push N", "release N", "shift 0|1" act as the E16's own messages
         Thread { [weak self] in self?.testDoor() }.start()
@@ -289,6 +289,7 @@ final class Engine: ObservableObject {
                 case "release": self.heard([0x80, UInt8(knob), 0])
                 case "shift": self.heard([w.count > 1 && w[1] == "1" ? 0x90 : 0x80, 16, w.count > 1 && w[1] == "1" ? 127 : 0])
                 case "present": self.togglePresent()
+                case "yield": self.setYield(w.count > 1 && w[1] == "1")
                 case "nav": self.setNav(!self.navMode)
                 case "place":   // place NAME PAGE (v24 tests): a profile onto pages from PAGE (1-based)
                     if w.count > 2, let p = Int(w[w.count - 1]) { self.place(w[1...(w.count - 2)].joined(separator: " "), at: p - 1) }
@@ -306,6 +307,7 @@ final class Engine: ObservableObject {
         guard !connected else { return }
         guard let port = E16Port() else { status = "The OXI E16 is not on USB (CoreMIDI: no \"OXI E16 Port 1\")"; return }
         e16 = port
+        port.paused = yielded
         port.onMessage = { [weak self] bytes in DispatchQueue.main.async { self?.heard(bytes) } }
         status = "Connecting…"
         DispatchQueue.global().async {
@@ -685,6 +687,29 @@ final class Engine: ObservableObject {
             return ("P\(p + 1)", String(pageName(p).prefix(5)))
         }
     }
+
+    // MARK: v40 (Marko, 13.12.2026, LightShow Light Playground): one sender on the E16 at a time. LightShow says "yield 1"
+    // on the door (127.0.0.1:11012) while it plays, again every 2 s; this app then sends nothing to the E16 (the knobs still
+    // work, Ableton still gets their MIDI) and draws everything again at "yield 0", or by itself 8 s after the last "yield 1".
+
+    @Published var yielded = false
+    private var yieldUntil = Date.distantPast
+
+    func setYield(_ on: Bool) {
+        if on {
+            yieldUntil = Date().addingTimeInterval(8)
+            guard !yielded else { return }
+            yielded = true; presentStop = true; e16?.paused = true
+            status = "LightShow plays on the E16 (the knobs still work)"
+        } else {
+            guard yielded else { return }
+            yielded = false; e16?.paused = false
+            if connected { status = "E16 held (Remote Mode)" }
+            drawAll()
+        }
+    }
+
+    private func checkYield() { if yielded, Date() > yieldUntil { setYield(false) } }
 
     // MARK: PRESENT THE OXI
 
