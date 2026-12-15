@@ -35,3 +35,9 @@ should show the router listening on 11002.
 AbletonOSC listens on 11010 and answers on 11011 (Suno Bridge needs 11000). The app's own test door was on 11010 and
 now sits on 11012 (Engine.swift, tools/selftest.py, mantra-ports.json "oxi-testdoor"). v39 also gets its GitHub
 workflow (.github/workflows/build.yml) and the start-up updater (app/Updater.swift).
+
+## 15.12.2026, v41
+- One request per click to a slow target is a queue, not a control: coalesce (one in flight, sum the rest) so the value stops when
+  the hand stops.
+- A 1 KB framebuffer per click is too much for the E16 while it reads knobs: the screen at most 20 a second, newest wins.
+- An app that enters Remote Mode at launch fights the holder (AAM by default): connect only while the owner file names this app.

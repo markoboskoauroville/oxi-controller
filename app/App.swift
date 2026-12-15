@@ -4,8 +4,10 @@
 import SwiftUI
 import ApplicationServices
 
-let VERSION = 40
-let APP_NAME = "E16 Ableton Remote (Mantra)"
+let VERSION = 41
+/// v41: the two apps of this program have their own names (the E16 owner and the tag on the E16's screen tell them apart)
+let APP_NAME = (Bundle.main.bundleIdentifier ?? "").lowercased().contains("resolve") || CommandLine.arguments.contains("--resolve")
+    ? "E16 for DaVinci Resolve (Mantra)" : "E16 Ableton Remote (Mantra)"
 
 @main
 struct DJMantraAbletonRemote: App {
@@ -39,6 +41,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
             print(Keys.importFiles(args[(m + 1)...].prefix { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) })); fflush(stdout)
             if !args.contains("--ask") { exit(0) }
         }
+        // v41: the E16 badge (MANTRA_MANIFEST kits/e16-badge): the E16 works here only when Marko chose this app on a badge
+        E16Hub.shared.start(app: APP_NAME)
+        DistributedNotificationCenter.default().addObserver(forName: E16Owner.changed, object: nil, queue: .main) { _ in e.ownerChanged() }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in e.ownerChanged() }
         if args.contains("--ask") { NSApp.setActivationPolicy(.prohibited); NSApp.windows.forEach { $0.orderOut(nil) } } else { e.connect() }
         // tests from the Mac: --profile automation loads the first profile, --help-page N shows that help page
         let a = CommandLine.arguments
@@ -61,7 +67,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         Updater.checkAtStart()   // v39: asks to update at start (MANTRA_MANIFEST kits/mac-updater)
     }
     // the E16 back to its scene when the app goes (otherwise it stays blank)
-    func applicationWillTerminate(_ n: Notification) { Delegate.engine.giveBack() }
+    func applicationWillTerminate(_ n: Notification) { Delegate.engine.giveBack(); E16Hub.shared.releaseAtQuit() }
     // v31: the ✕ closes the window only, the app stays ON (OFF quits); the Dock or the star opens the window again
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
@@ -107,7 +113,7 @@ struct Main: View {
     var ableton: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button(e.connected ? "GIVE BACK" : "CONNECT") { e.connected ? e.giveBack() : e.connect() }
+                Button(e.connected ? "GIVE BACK" : "CONNECT") { if e.connected { e.giveBack() } else { e.heldBack = false; e.connect() } }
                 Button(e.presenting ? "STOP THE SHOW" : "PRESENT THE OXI") { e.togglePresent() }.disabled(!e.connected)
                 Button(e.statusLineOn ? "LIVE STATUS LINE: ON" : "LIVE STATUS LINE: OFF") { e.toggleStatusLine() }
                 // v28: the brightness of every LED ring on the E16
@@ -192,6 +198,8 @@ struct TopRow: View {
         ZStack {
             Text(name).font(.system(size: 13, weight: .bold)).lineLimit(1)
             HStack(spacing: 10) {
+                // v41: THE E16 BADGE, first in the first row (kits/e16-badge): left click = the E16 works here, right click = its lights
+                E16Badge(connected: Delegate.engine.connected, onTake: { Delegate.engine.ownerChanged(take: true) })
                 Text("ON").foregroundStyle(rowGreen)
                 Text("OFF").foregroundStyle(rowGrey)
                     .contentShape(Rectangle()).onTapGesture { NSApp.terminate(nil) }
@@ -599,7 +607,7 @@ struct ResolveWindow: View {
                 HStack(spacing: 10) {
                     Text("E16 FOR DAVINCI RESOLVE").font(.title2.bold())
                     Spacer()
-                    Button(e.connected ? "GIVE BACK THE E16" : "CONNECT THE E16") { e.connected ? e.giveBack() : e.connect() }
+                    Button(e.connected ? "GIVE BACK THE E16" : "CONNECT THE E16") { if e.connected { e.giveBack() } else { e.heldBack = false; e.connect() } }
                     Text("LEDs").font(.callout.bold())
                     Slider(value: $e.ledBrightness, in: 0.05...1).frame(width: 160)
                     Text("\(Int((e.ledBrightness * 100).rounded())) %").font(.callout.monospaced()).frame(width: 44)

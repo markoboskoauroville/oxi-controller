@@ -213,8 +213,10 @@ extension Engine {
         if i == 0 { scrollTimeline(by: Int(step) * (fine ? 1 : 12)); return }
         let f = resolveFunction(i)
         if f <= 1 { showLive("A\(t): TURN DOES NOTHING HERE, PRESS = \(f == 0 ? "SOLO" : "MUTE")"); return }
-        DispatchQueue.global().async {
-            let said = f == 2 ? m.nudge(t, volume: step * (fine ? 0.1 : 0.5)) : m.nudge(t, pan: step * (fine ? 0.5 : 2))
+        // v41: coalesced (Coalesce.swift): one Resolve script in flight per track and function, the clicks meanwhile summed
+        let d = f == 2 ? step * (fine ? 0.1 : 0.5) : step * (fine ? 0.5 : 2)
+        Coalescer.shared.add("resolve \(t) \(f)", d) { sum in
+            let said = f == 2 ? m.nudge(t, volume: sum) : m.nudge(t, pan: sum)
             DispatchQueue.main.async { self.ringsDue = true; self.showLive(said) }
         }
     }

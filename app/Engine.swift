@@ -237,7 +237,10 @@ final class Engine: ObservableObject {
     var e16: E16Port?
     private var client = MIDIClientRef()
     private var source = MIDIEndpointRef()
-    var ringsDue = false
+    /// v41: a change of the rings goes out at once (through the kit's E16RingSender: leading edge, only the changed rings, at
+    /// most 50 a second); until v40 it waited for the 30 Hz timer and sent all sixteen
+    var ringsDue = false { didSet { if ringsDue { flushRings() } } }
+    private var ringSender: E16RingSender?
     /// v27: E16 FOR DAVINCI RESOLVE (Resolve.swift): the knobs drive the first four audio tracks per page
     @Published var resolveMode = false
     /// v28 (Marko, 29.10.2026: "I want to have the brightness of the LEDs set"): every ring of the E16, 5 ... 100 %, kept.
@@ -245,7 +248,8 @@ final class Engine: ObservableObject {
         didSet { UserDefaults.standard.set(ledBrightness, forKey: "ledBrightness"); ringsDue = true; flushRings() }
     }
     private func dimmed(_ rings: [Ring]) -> [Ring] {
-        let k = max(0.05, min(1, ledBrightness))
+        // v41: and the E16's light for every app (kits/e16-badge E16Light: the right click on the E16 badge)
+        let k = max(0.05, min(1, ledBrightness)) * max(0, min(1, E16Light.shared.ledLevel))
         return rings.map { Ring(r: Int((Double($0.r) * k).rounded()), g: Int((Double($0.g) * k).rounded()), b: Int((Double($0.b) * k).rounded()), amount: $0.amount) }
     }
     private var presentStop = false
@@ -304,10 +308,16 @@ final class Engine: ObservableObject {
     // MARK: the device
 
     func connect() {
-        guard !connected else { return }
+        guard !connected, e16 == nil else { return }
+        // v41 (MANTRA_MANIFEST modules/e16-one-owner.md): the E16 works here only when Marko chose this app on the E16 badge
+        guard E16Owner.holds(APP_NAME) else {
+            status = "The E16 works in " + (E16Owner.holderName() ?? "no app") + ". Click E16 (upper left) to take it here."
+            return
+        }
         guard let port = E16Port() else { status = "The OXI E16 is not on USB (CoreMIDI: no \"OXI E16 Port 1\")"; return }
         e16 = port
         port.paused = yielded
+        ringSender = E16RingSender { [weak port] bytes in port?.send(bytes) }
         port.onMessage = { [weak self] bytes in DispatchQueue.main.async { self?.heard(bytes) } }
         status = "Connecting…"
         DispatchQueue.global().async {
@@ -321,12 +331,26 @@ final class Engine: ObservableObject {
     }
 
     /// The E16 back to its own scene: without EXIT it stays blank (schwung, RESEARCH.md §5).
+    /// v41: GIVE BACK holds: the app does not take the E16 again by itself until CONNECT or a click on its badge
+    var heldBack = false
     func giveBack() {
+        heldBack = true
         presentStop = true
-        e16?.exitRemote()
-        e16 = nil
+        if E16Owner.holds(APP_NAME) { e16?.exitRemote() }       // v41: never EXIT under another app's feet
+        e16 = nil; ringSender = nil
         connected = false
         status = "Given back to its scene"
+    }
+
+    /// v41: the owner changed (a click on any app's badge). Taken here: connect. Taken by another app: let go quietly, no EXIT
+    /// (the new holder is in Remote Mode), its knobs are not heard any more.
+    func ownerChanged(take: Bool = false) {
+        if take { heldBack = false }
+        if E16Owner.holds(APP_NAME) { if e16 == nil, !heldBack { connect() }; return }
+        guard e16 != nil else { return }
+        presentStop = true
+        e16?.onMessage = nil; e16 = nil; ringSender = nil; connected = false
+        status = "The E16 works in " + (E16Owner.holderName() ?? "no app") + ". Click E16 (upper left) to take it here."
     }
 
     // MARK: HELP on the E16's screen (Marko, 26.10.2026: "describe what parameters are doing, what knobs are doing, and
@@ -488,17 +512,17 @@ final class Engine: ObservableObject {
         case .scrub:
             lastTouched = i; selected = i
             let beats = step * 0.25 * k.speed * (shift ? 0.25 : 1)
-            DispatchQueue.global().async { let t = Live.shared.scrub(beats: beats); DispatchQueue.main.async { self.live(t.map { String(format: "BEAT %.2f", $0 + 1) } ?? "— Live does not answer") } }
+            Coalescer.shared.add("scrub", beats) { b in let t = Live.shared.scrub(beats: b); DispatchQueue.main.async { self.live(t.map { String(format: "BEAT %.2f", $0 + 1) } ?? "— Live does not answer") } }
             return
         case .parameter:
             // v4 (Marko, 26.10.2026: "The second button exchanges the automation parameter ... If I'm changing the
             // parameter of utility, it tells me utility is changing what"): a turn chooses the parameter of the
             // selected track's device; with Shift it changes that parameter's value in Live
             lastTouched = i; selected = i
-            let sh = shift
-            DispatchQueue.global().async {
-                let said = sh ? Live.shared.changeParameter(by: step * k.speed) : Live.shared.chooseParameter(by: Int(step))
-                DispatchQueue.main.async { self.showLive(said ?? "— Live does not answer") }
+            if shift {                                                  // v41: the value, coalesced
+                Coalescer.shared.add("param", step * k.speed) { d in let said = Live.shared.changeParameter(by: d); DispatchQueue.main.async { self.showLive(said ?? "— Live does not answer") } }
+            } else {
+                DispatchQueue.global().async { let said = Live.shared.chooseParameter(by: Int(step)); DispatchQueue.main.async { self.showLive(said ?? "— Live does not answer") } }
             }
             return
         case .paramStep:
@@ -516,7 +540,7 @@ final class Engine: ObservableObject {
         case .clipPitch:
             lastTouched = i; selected = i
             let cents = step * k.speed * (shift ? 1 : 5)
-            DispatchQueue.global().async { let said = Live.shared.nudgeClipPitch(cents: cents); DispatchQueue.main.async { self.showLive(said) } }
+            Coalescer.shared.add("pitch", cents) { c in let said = Live.shared.nudgeClipPitch(cents: c); DispatchQueue.main.async { self.showLive(said) } }
             return
         case .selected:
             // v7: the parameter last clicked in Live (Live.nudgeSelected); Shift = fine
@@ -526,7 +550,7 @@ final class Engine: ObservableObject {
             // (Live's nudge counts 1/127 per unit), with Shift 1/2540; a fast spin still covers the range, as the E16
             // sends larger steps when turned fast
             let st = step * k.speed * (shift ? 0.05 : 0.25)
-            DispatchQueue.global().async { let said = Live.shared.nudgeSelected(by: st); DispatchQueue.main.async { self.showLive(said) } }
+            Coalescer.shared.add("selected", st) { d in let said = Live.shared.nudgeSelected(by: d); DispatchQueue.main.async { self.showLive(said) } }
             return
         case .hover:
             // v5: the control under the mouse pointer in Live turns with this knob (Live.hover); Shift = fine (⌘-drag)
@@ -551,7 +575,7 @@ final class Engine: ObservableObject {
         guard connected, !presenting, !navMode, let e16 else { return }
         helpPage = nil
         // v22: Live's answer big for two seconds, then the labels again
-        e16.send(E16Message.framebuffer(Screen.message(said)))
+        _ = e16; sendScreen { Screen.message(said) }
         messageUntil = Date().addingTimeInterval(2)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.05) { [weak self] in self?.drawLabels() }
     }
@@ -603,13 +627,13 @@ final class Engine: ObservableObject {
 
     // MARK: drawing on the device
 
-    func drawAll() { ringsDue = true; flushRings(); drawLabels() }
+    func drawAll() { ringSender?.reset(); ringsDue = true; flushRings(); drawLabels() }
 
     private func flushRings() {
-        guard ringsDue, connected, !presenting, let e16 else { return }
+        guard ringsDue, connected, !presenting, let e16 = ringSender else { return }
         ringsDue = false
         if navMode {   // v23: the page you are on white, pages in use orange, the rest dark
-            e16.send(E16Message.rings(dimmed((0..<16).map { i in
+            e16.update((dimmed((0..<16).map { i in
                 // v25: knob 16 is the page turner, red so it stands out (Marko, 26.10.2026: "Page turners should be
                 // colored red, not yellow, as all the others are there, so it's kind of emphasized")
                 if i == 15 { return Ring(r: 127, g: 0, b: 0, amount: 1) }
@@ -620,7 +644,7 @@ final class Engine: ObservableObject {
             })))
             return
         }
-        if resolveMode { e16.send(E16Message.rings(dimmed(resolveRings()))); return }
+        if resolveMode { e16.update((dimmed(resolveRings()))); return }
         let rings = (0..<16).map { i -> Ring in
             let k = knobs[i]
             let lit = (k.push == .off || pushed[i] ? 1.0 : 0.35) * k.intensity  // a toggled-off knob glows dimmer
@@ -628,23 +652,44 @@ final class Engine: ObservableObject {
             return Ring(r: Int(k.r * 127 * lit), g: Int(k.g * 127 * lit), b: Int(k.b * 127 * lit),
                         amount: (values[i] - Double(k.low)) / span)
         }
-        e16.send(E16Message.rings(dimmed(rings)))
+        e16.update((dimmed(rings)))
     }
 
     /// The screen: the title tells the last knob touched and its value (or the setup's name), the sixteen labels
     /// their names; with Shift held, their values.
     func drawLabels() {
         guard connected, !presenting, let e16 else { return }
-        if navMode { e16.send(E16Message.framebuffer(Screen.grid(navCells(), touched: page - bankStart))); return }
+        _ = e16
+        if navMode { let c = navCells(), t = page - bankStart; sendScreen { Screen.grid(c, touched: t) }; return }
         guard Date() >= messageUntil else { return }
-        if resolveMode { e16.send(E16Message.framebuffer(Screen.grid(resolveCells(), touched: lastTouched))); return }
+        if resolveMode { let c = resolveCells(), t = lastTouched; sendScreen { Screen.grid(c, touched: t) }; return }
         // v22 (Marko, 26.10.2026: "removing the title ... all the space for my custom labels"): two lines a knob; with
         // Shift held the first line is the knob's value
         let cells = (0..<16).map { i -> (String, String) in
             let (t, p) = knobs[i].screenLines
             return (shift ? String(Int(values[i].rounded())) : t, knobs[i].push != .off && pushed[i] && knobs[i].pushRole == .midi ? "ON" : p)
         }
-        e16.send(E16Message.framebuffer(Screen.grid(cells, touched: lastTouched)))
+        let t = lastTouched
+        sendScreen { Screen.grid(cells, touched: t) }
+    }
+
+    /// v41: the screen at most 20 times a second, the newest picture wins (at once when the last one is 50 ms old, else once at
+    /// the end of the gap). Until v40 every click sent a whole framebuffer (1024 bytes, about 1170 on the wire): 25-40 a
+    /// second kept the E16 busy drawing while it should read its knobs.
+    private var screenAt = 0.0
+    private var screenNext: (() -> [UInt8])?
+    func sendScreen(_ make: @escaping () -> [UInt8]) {
+        let now = Date().timeIntervalSinceReferenceDate, gap = 0.05
+        if screenNext == nil, now - screenAt >= gap { screenAt = now; e16?.send(E16Message.framebuffer(make())); return }
+        let queued = screenNext != nil
+        screenNext = make
+        guard !queued else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, screenAt + gap - now)) { [weak self] in
+            guard let self, let m = self.screenNext else { return }
+            self.screenNext = nil; self.screenAt = Date().timeIntervalSinceReferenceDate
+            guard self.connected, !self.presenting else { return }
+            self.e16?.send(E16Message.framebuffer(m()))
+        }
     }
 
     // MARK: v23, the page turner (named by Marko on 26.10.2026; v23 called it the page picker) (Marko, 26.10.2026: "It must be direct access to the page number. The last button in

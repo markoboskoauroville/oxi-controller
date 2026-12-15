@@ -19,11 +19,11 @@ jobs:
       - name: Build
         run: SIGN=- NO_INSTALL=1 ./build.sh
       - name: Pack
-        run: cd build && ditto -c -k --keepParent "$APP.app" app.zip
+        run: cd build && ditto -c -k --keepParent "$APP.app" app.zip && ditto -c -k --keepParent "E16 for DaVinci Resolve (Mantra).app" resolve.zip
       - name: Release (Latest)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=$(sed -n 's/^let VERSION = \([0-9]*\)/\1/p' "$VERSION_FILE")
-          if gh release view "v$V" >/dev/null 2>&1; then gh release upload "v$V" build/app.zip --clobber
-          else gh release create "v$V" build/app.zip --target "$GITHUB_SHA" --latest --title "$APP v$V" --notes "$(git log -1 --format=%s)"; fi
+          if gh release view "v$V" >/dev/null 2>&1; then gh release upload "v$V" build/app.zip build/resolve.zip --clobber
+          else gh release create "v$V" build/app.zip build/resolve.zip --target "$GITHUB_SHA" --latest --title "$APP v$V" --notes "$(git log -1 --format=%s)"; fi

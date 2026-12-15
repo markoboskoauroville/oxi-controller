@@ -216,3 +216,22 @@ Marko: *"Each profile can be assigned to the range of pages … I can directly d
 
 Third-party knowledge: OXI's Remote Mode sheet; charlesvestal/schwung and charlesvestal/oxi-e16-lua (packing, ACK,
 upload protocol). Nothing of theirs is copied into this repository.
+
+## 15.12.2026, v41: the E16 smooth, and one owner (both apps: E16 Ableton Remote, E16 for DaVinci Resolve)
+Marko: "E16 control is still stuttering ... slow when I start ... jumpy" / "connect my E16 directly to any application using E16".
+Causes found in v40: (1) every click to a slow target (Live over AbletonOSC: nudge_selected_parameter, changeParameter, scrub,
+clip pitch; Resolve: a Python script per click) started its own round trip on a global queue: at 25-40 clicks a second they
+queued (Live answers on its 100 ms tick), so the value kept moving after the hand stopped and arrived in jumps; (2) every MIDI-role
+click redrew the whole screen (1024-byte framebuffer, ~1170 bytes of SysEx) and every Live answer did too: 25-40 KB a second into
+the E16 while it should be reading its knobs; (3) the rings waited for a 30 Hz timer and carried all sixteen; (4) the app took the
+E16 at launch whoever held it (AAM is the default holder): two apps in Remote Mode, both drawing rings = flicker and jumps.
+v41: app/Coalesce.swift (one request in flight per target, the clicks meanwhile summed); Engine.sendScreen (at most 20 a second,
+newest wins); rings through kits/e16-badge E16Remote.swift v2 E16RingSender (at once, only changed rings); kits/e16-badge
+E16Kit.swift: the E16 badge first in the first row; the app connects only while E16Owner.holds(APP_NAME), lets go without EXIT
+when another app is chosen, GIVE BACK holds until CONNECT or a badge click; APP_NAME is "E16 for DaVinci Resolve (Mantra)" in the
+Resolve bundle. LED colours also follow the universal light (E16Light). The release now carries resolve.zip too.
+Not measured on the device: Live was open with Marko's project (a nudge test would change his parameters) and the E16 was held
+by Ableton Live Assistant. Model of the coalescing (30 clicks a second for 1 s, a Live answer every 100 ms): v40 makes 30 requests
+and finishes 3 s after the hand stops; v41 makes about 10 and finishes within one answer (100 ms).
+Not done: the E16's SCREEN switch of the light panel (the screen is a framebuffer here, not LABELS) and the tag (EAR / EDR) on the
+screen.

@@ -350,3 +350,10 @@ persist.py), CLAUDE.md's rule replaced, a memory written.
 
 - E16 for DaVinci Resolve window: a G815 row (G1–G5 = Resolve's pages), the current page lit orange, the pressed key flashing white. **Status:** built v38 (app/G815Pages.swift), running
 - **v39 (23.11.2026):** AbletonOSC moved to UDP 11010/11011 (23.11.2026); test door moved 11010 -> 11012. Workflow and updater added.
+
+## 15.12.2026, v41
+> E16 control is still stuttering, it's not smooth. Always I have the same problem. It's slow when I start to do things. It's jumpy and unsmooth.
+
+> connect my E16 directly to any application using E16 so it works smooth and fast and reliable.
+
+**Status:** v41: turns to Live (selected parameter, parameter value, scrub, clip pitch) and to Resolve (volume, pan) are coalesced: one request in flight, the clicks meanwhile summed (until v40 one round trip per click, queued); the rings go out at once (kit E16RingSender, only changed rings); the screen at most 20 frames a second (until v40 a whole framebuffer per click); the E16 badge (kits/e16-badge): the E16 works here only when chosen on a badge, no more fight with AAM. Feel under his hand not yet confirmed.
