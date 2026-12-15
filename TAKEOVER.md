@@ -232,6 +232,6 @@ when another app is chosen, GIVE BACK holds until CONNECT or a badge click; APP_
 Resolve bundle. LED colours also follow the universal light (E16Light). The release now carries resolve.zip too.
 Not measured on the device: Live was open with Marko's project (a nudge test would change his parameters) and the E16 was held
 by Ableton Live Assistant. Model of the coalescing (30 clicks a second for 1 s, a Live answer every 100 ms): v40 makes 30 requests
-and finishes 3 s after the hand stops; v41 makes about 10 and finishes within one answer (100 ms).
+and, serialised on the shared answer port, finishes about 2 s after the hand stops; v41 makes about 10 and finishes within one answer (100 ms).
 Not done: the E16's SCREEN switch of the light panel (the screen is a framebuffer here, not LABELS) and the tag (EAR / EDR) on the
 screen.
